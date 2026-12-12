@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sorami</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2430; --muted:#6b7280; --line:#e5e7eb;
+          --good:#16a34a; --warn:#d97706; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1b2027; --text:#e8eaed; --muted:#9aa0a6; --line:#2c333c; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:900px; margin:0 auto; padding:20px 16px 40px; }
+  header { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; }
+  h1 { font-size:20px; font-weight:600; margin:0; }
+  .updated { color:var(--muted); font-size:13px; }
+  .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:16px 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .label { color:var(--muted); font-size:13px; }
+  .value { font-size:30px; font-weight:600; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .unit { font-size:14px; color:var(--muted); margin-left:2px; font-weight:400; }
+  .status { font-size:13px; margin-top:4px; font-weight:600; }
+  .ranges { display:flex; gap:6px; margin:8px 0 12px; }
+  .ranges button { border:1px solid var(--line); background:var(--card); color:var(--text);
+                   padding:6px 12px; border-radius:999px; font-size:13px; cursor:pointer; }
+  .ranges button.active { background:var(--text); color:var(--bg); border-color:var(--text); }
+  .chart { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; height:260px; }
+  .error { color:var(--bad); font-size:14px; }
+  @media (max-width:520px) { .value { font-size:24px; } .cards { gap:8px; } .card { padding:10px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>sorami <span style="font-size:13px;font-weight:400;color:var(--muted)">空気を見る</span></h1>
+    <span class="updated" id="updated">読み込み中…</span>
+  </header>
+
+  <section class="cards">
+    <div class="card"><div class="label">CO2</div>
+      <div class="value"><span id="co2">--</span><span class="unit">ppm</span></div>
+      <div class="status" id="co2status"></div></div>
+    <div class="card"><div class="label">温度</div>
+      <div class="value"><span id="temp">--</span><span class="unit">℃</span></div></div>
+    <div class="card"><div class="label">湿度</div>
+      <div class="value"><span id="hum">--</span><span class="unit">%</span></div></div>
+  </section>
+
+  <div class="ranges" id="ranges">
+    <button data-h="3">3時間</button>
+    <button data-h="24" class="active">24時間</button>
+    <button data-h="168">7日</button>
+  </div>
+  <div class="error" id="error"></div>
+  <div class="chart"><canvas id="co2Chart"></canvas></div>
+  <div class="chart"><canvas id="thChart"></canvas></div>
+</main>
+
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+// ▼ 自分のプロジェクトの値に書き換え
+const SUPABASE_URL = "https://sgcnesjtffxmqgsrwxux.supabase.co";
+const SUPABASE_KEY = "sb_publishable_HWO59NXq77UBRegr-EY48Q_HPsL1YEe";
+const DEVICE_ID = "pico-1";
+// ▲
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+let hours = 24;
+const $ = (id) => document.getElementById(id);
+
+function co2Level(ppm) {
+  if (ppm < 1000) return { text: "良好", color: "var(--good)" };
+  if (ppm < 1500) return { text: "換気推奨", color: "var(--warn)" };
+  return { text: "換気してください", color: "var(--bad)" };
+}
+
+const fmtTime = (ms) => {
+  const d = new Date(ms);
+  const hm = d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  return hours > 24 ? `${d.getMonth() + 1}/${d.getDate()} ${hm}` : hm;
+};
+
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function baseOptions(yAxes) {
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: "index", intersect: false },
+    plugins: { legend: { labels: { color: css("--text") } },
+      tooltip: { callbacks: { title: (items) => fmtTime(items[0].parsed.x) } } },
+    elements: { point: { radius: 0 }, line: { borderWidth: 2, tension: 0.25 } },
+    scales: {
+      x: { type: "linear", ticks: { color: css("--muted"), maxTicksLimit: 6, callback: fmtTime },
+           grid: { color: css("--line") } },
+      ...yAxes,
+    },
+  };
+}
+
+const co2Chart = new Chart($("co2Chart"), {
+  type: "line",
+  data: { datasets: [{ label: "CO2 (ppm)", data: [], borderColor: "#7c3aed" }] },
+  options: baseOptions({ y: { ticks: { color: css("--muted") }, grid: { color: css("--line") }, suggestedMin: 400 } }),
+});
+
+const thChart = new Chart($("thChart"), {
+  type: "line",
+  data: { datasets: [
+    { label: "温度 (℃)", data: [], borderColor: "#ea580c", yAxisID: "yT" },
+    { label: "湿度 (%)", data: [], borderColor: "#0891b2", yAxisID: "yH" },
+  ] },
+  options: baseOptions({
+    yT: { position: "left", ticks: { color: css("--muted") }, grid: { color: css("--line") } },
+    yH: { position: "right", ticks: { color: css("--muted") }, grid: { drawOnChartArea: false }, min: 0, max: 100 },
+  }),
+});
+
+// Supabaseは1回の取得が最大1000行なので分割して取得
+async function fetchRange() {
+  const since = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  const page = 1000;
+  let rows = [], from = 0;
+  while (true) {
+    const { data, error } = await sb.from("readings")
+      .select("created_at,co2,temperature,humidity")
+      .eq("device_id", DEVICE_ID).gte("created_at", since)
+      .order("created_at", { ascending: true })
+      .range(from, from + page - 1);
+    if (error) throw error;
+    rows = rows.concat(data);
+    if (data.length < page) break;
+    from += page;
+  }
+  return rows;
+}
+
+// 7日表示は点が多くなるので間引く
+function thin(rows, max = 1500) {
+  if (rows.length <= max) return rows;
+  const step = Math.ceil(rows.length / max);
+  return rows.filter((_, i) => i % step === 0 || i === rows.length - 1);
+}
+
+async function refresh() {
+  try {
+    const rows = thin(await fetchRange());
+    $("error").textContent = "";
+    if (!rows.length) { $("updated").textContent = "データがまだありません"; return; }
+
+    const last = rows[rows.length - 1];
+    $("co2").textContent = last.co2;
+    $("temp").textContent = last.temperature.toFixed(1);
+    $("hum").textContent = last.humidity.toFixed(0);
+    const lv = co2Level(last.co2);
+    $("co2status").textContent = lv.text;
+    $("co2status").style.color = lv.color;
+
+    const t = new Date(last.created_at);
+    const ageMin = Math.round((Date.now() - t) / 60000);
+    $("updated").textContent = `最終更新 ${t.toLocaleString("ja-JP")}` + (ageMin > 5 ? `（${ageMin}分前・デバイス停止中？）` : "");
+
+    const pts = (k) => rows.map((r) => ({ x: new Date(r.created_at).getTime(), y: r[k] }));
+    co2Chart.data.datasets[0].data = pts("co2");
+    thChart.data.datasets[0].data = pts("temperature");
+    thChart.data.datasets[1].data = pts("humidity");
+    co2Chart.update(); thChart.update();
+  } catch (e) {
+    $("error").textContent = "取得エラー: " + (e.message || e);
+  }
+}
+
+$("ranges").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  hours = Number(b.dataset.h);
+  document.querySelectorAll("#ranges button").forEach((x) => x.classList.toggle("active", x === b));
+  refresh();
+});
+
+refresh();
+setInterval(refresh, 60 * 1000);
+</script>
+</body>
+</html>
