@@ -12,7 +12,7 @@ SCD41 ──I2C── Pico 2 WH ──Wi-Fi──> Supabase ──> Webページ
 |---|---|
 | `pico/` | Picoに書き込むプログラム（`main.py`, `scd4x.py`, `config.example.py`） |
 | `docs/` | 表示用Webページ（`index.html`）。GitHub Pagesでここを公開 |
-| `supabase/` | テーブル作成用SQL（`schema.sql`） |
+| `supabase/` | テーブル作成用SQL（`schema.sql`）、通知用SQL（`notify.sql`） |
 | `tools/` | 動作確認用（`wifi_scan.py`：Picoから見えるWi-Fiの一覧） |
 
 ## 部品
@@ -50,6 +50,16 @@ SCD41 ──I2C── Pico 2 WH ──Wi-Fi──> Supabase ──> Webページ
    - Source：**Deploy from a branch**
    - Branch：**main** / フォルダ **/docs**
 3. 数分後 `https://daimac178.github.io/sorami/` で表示される
+
+### 4. 通知（任意）
+1. SQL Editor で `supabase/notify.sql` を実行（何度実行してもOK）
+2. 最後に表示されるトピック名（`sorami-xxxxxxxx`）を、iPhoneの **ntfy** アプリで購読
+3. Webページ下部の「通知の設定」で基準値を変更して保存
+   - 例：CO2 1200ppm超え、湿度 40%未満で通知
+   - 空欄にした項目は通知しない
+   - 元に戻ったときの通知、再通知までの間隔も設定可能
+
+トピック名を知っている人は通知を受け取れてしまうので、人に教えないでください。
 
 ## 注意
 
