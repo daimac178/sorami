@@ -12,7 +12,7 @@ SCD41 ──I2C── Pico 2 WH ──Wi-Fi──> Supabase ──> Webページ
 |---|---|
 | `pico/` | Picoに書き込むプログラム（`main.py`, `scd4x.py`, `config.example.py`） |
 | `docs/` | 表示用Webページ（`index.html`）。GitHub Pagesでここを公開 |
-| `supabase/` | テーブル作成用SQL（`schema.sql`）、通知用SQL（`notify.sql`） |
+| `supabase/` | テーブル作成用SQL（`schema.sql`）、通知用SQL（`notify.sql`、`cron.sql`） |
 | `tools/` | 動作確認用（`wifi_scan.py`：Picoから見えるWi-Fiの一覧） |
 
 ## 部品
@@ -58,6 +58,10 @@ SCD41 ──I2C── Pico 2 WH ──Wi-Fi──> Supabase ──> Webページ
    - 例：CO2 1200ppm超え、湿度 40%未満で通知
    - 空欄にした項目は通知しない
    - 元に戻ったときの通知、再通知までの間隔も設定可能
+
+4. 続けて SQL Editor で `supabase/cron.sql` を実行すると、次の2つが5分ごとに自動チェックされます
+   - **停止検知**：データが指定分数（初期値10分）届かないと通知、再開したら通知
+   - **朝のまとめ**：指定時刻（初期値7時）に、過去◯時間（初期値9時間）のCO2・室温・湿度をまとめて通知
 
 トピック名を知っている人は通知を受け取れてしまうので、人に教えないでください。
 

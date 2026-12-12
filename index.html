@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sorami</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --text:#1d2430; --muted:#6b7280; --line:#e5e7eb;
+          --good:#16a34a; --warn:#d97706; --bad:#dc2626; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1b2027; --text:#e8eaed; --muted:#9aa0a6; --line:#2c333c; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:900px; margin:0 auto; padding:20px 16px 40px; }
+  header { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:8px; }
+  h1 { font-size:20px; font-weight:600; margin:0; }
+  .updated { color:var(--muted); font-size:13px; }
+  .cards { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; margin:16px 0; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .label { color:var(--muted); font-size:13px; }
+  .value { font-size:30px; font-weight:600; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .unit { font-size:14px; color:var(--muted); margin-left:2px; font-weight:400; }
+  .status { font-size:13px; margin-top:4px; font-weight:600; }
+  .ranges { display:flex; gap:6px; margin:8px 0 12px; }
+  .ranges button { border:1px solid var(--line); background:var(--card); color:var(--text);
+                   padding:6px 12px; border-radius:999px; font-size:13px; cursor:pointer; }
+  .ranges button.active { background:var(--text); color:var(--bg); border-color:var(--text); }
+  .chart { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; height:260px; }
+  .error { color:var(--bad); font-size:14px; }
+  .settings { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-top:4px; }
+  .settings summary { cursor:pointer; font-weight:600; font-size:15px; }
+  .grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px 14px; margin-top:12px; }
+  .field label { display:block; font-size:13px; color:var(--muted); margin-bottom:4px; }
+  .field input[type=number] { width:100%; padding:8px; border:1px solid var(--line); border-radius:8px;
+                              background:var(--bg); color:var(--text); font-size:16px; }
+  .check { display:flex; align-items:center; gap:8px; font-size:14px; margin-top:10px; }
+  .check input { width:18px; height:18px; }
+  .save { margin-top:14px; width:100%; padding:10px; border:0; border-radius:8px; background:var(--text);
+          color:var(--bg); font-size:15px; font-weight:600; cursor:pointer; }
+  .hint { font-size:12px; color:var(--muted); margin-top:8px; }
+  #saveMsg { font-size:13px; margin-top:8px; min-height:1em; }
+  @media (max-width:520px) { .value { font-size:24px; } .cards { gap:8px; } .card { padding:10px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>sorami <span style="font-size:13px;font-weight:400;color:var(--muted)">空気を見る</span></h1>
+    <span class="updated" id="updated">読み込み中…</span>
+  </header>
+
+  <section class="cards">
+    <div class="card"><div class="label">CO2</div>
+      <div class="value"><span id="co2">--</span><span class="unit">ppm</span></div>
+      <div class="status" id="co2status"></div></div>
+    <div class="card"><div class="label">温度</div>
+      <div class="value"><span id="temp">--</span><span class="unit">℃</span></div>
+      <div class="status" id="tempstatus"></div></div>
+    <div class="card"><div class="label">湿度</div>
+      <div class="value"><span id="hum">--</span><span class="unit">%</span></div>
+      <div class="status" id="humstatus"></div></div>
+  </section>
+
+  <div class="ranges" id="ranges">
+    <button data-h="3">3時間</button>
+    <button data-h="24" class="active">24時間</button>
+    <button data-h="168">7日</button>
+  </div>
+  <div class="error" id="error"></div>
+  <div class="chart"><canvas id="co2Chart"></canvas></div>
+  <div class="chart"><canvas id="thChart"></canvas></div>
+
+  <details class="settings" id="settingsBox">
+    <summary>通知の設定</summary>
+    <div class="grid">
+      <div class="field"><label for="co2_max">CO2がこれを超えたら（ppm）</label><input type="number" id="co2_max" min="400" max="10000" step="50"></div>
+      <div class="field"><label for="cooldown_min">再通知までの間隔（分）</label><input type="number" id="cooldown_min" min="0" max="1440" step="5"></div>
+      <div class="field"><label for="hum_min">湿度がこれを下回ったら（%）</label><input type="number" id="hum_min" min="0" max="100" step="1"></div>
+      <div class="field"><label for="hum_max">湿度がこれを超えたら（%）</label><input type="number" id="hum_max" min="0" max="100" step="1"></div>
+      <div class="field"><label for="temp_min">室温がこれを下回ったら（℃）</label><input type="number" id="temp_min" min="-20" max="50" step="0.5"></div>
+      <div class="field"><label for="temp_max">室温がこれを超えたら（℃）</label><input type="number" id="temp_max" min="-20" max="50" step="0.5"></div>
+      <div class="field"><label for="offline_min">データが途切れたら通知（分）</label><input type="number" id="offline_min" min="5" max="1440" step="5"></div>
+    </div>
+    <div class="grid">
+      <div class="field"><label for="report_hour">朝のまとめを送る時刻（時）</label><input type="number" id="report_hour" min="0" max="23" step="1"></div>
+      <div class="field"><label for="report_hours">何時間分をまとめるか</label><input type="number" id="report_hours" min="1" max="24" step="1"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="report_enabled"> 朝のまとめを送る</label>
+    <label class="check"><input type="checkbox" id="notify_enabled"> 通知をオンにする（すべての通知）</label>
+    <label class="check"><input type="checkbox" id="notify_recovery"> 元に戻ったときも通知する</label>
+    <div class="hint">空欄にした項目は通知しません（時刻と集計時間は必須）。朝のまとめは例えば 7時・9時間 なら、前日22時〜当日7時をまとめます。</div>
+    <button class="save" id="saveBtn">保存</button>
+    <div id="saveMsg"></div>
+  </details>
+</main>
+
+<script type="module">
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+// ▼ 自分のプロジェクトの値に書き換え
+const SUPABASE_URL = "https://sgcnesjtffxmqgsrwxux.supabase.co";
+const SUPABASE_KEY = "sb_publishable_xxxxxxxx";
+const DEVICE_ID = "pico-1";
+// ▲
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
+let hours = 24;
+const $ = (id) => document.getElementById(id);
+
+function co2Level(ppm) {
+  if (ppm < 1000) return { text: "良好", color: "var(--good)" };
+  if (ppm < 1500) return { text: "換気推奨", color: "var(--warn)" };
+  return { text: "換気してください", color: "var(--bad)" };
+}
+
+const fmtTime = (ms) => {
+  const d = new Date(ms);
+  const hm = d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  return hours > 24 ? `${d.getMonth() + 1}/${d.getDate()} ${hm}` : hm;
+};
+
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+function baseOptions(yAxes) {
+  return {
+    responsive: true, maintainAspectRatio: false, animation: false,
+    interaction: { mode: "index", intersect: false },
+    plugins: { legend: { labels: { color: css("--text") } },
+      tooltip: { callbacks: { title: (items) => fmtTime(items[0].parsed.x) } } },
+    elements: { point: { radius: 0 }, line: { borderWidth: 2, tension: 0.25 } },
+    scales: {
+      x: { type: "linear", ticks: { color: css("--muted"), maxTicksLimit: 6, callback: fmtTime },
+           grid: { color: css("--line") } },
+      ...yAxes,
+    },
+  };
+}
+
+const co2Chart = new Chart($("co2Chart"), {
+  type: "line",
+  data: { datasets: [{ label: "CO2 (ppm)", data: [], borderColor: "#7c3aed" }] },
+  options: baseOptions({ y: { ticks: { color: css("--muted") }, grid: { color: css("--line") }, suggestedMin: 400 } }),
+});
+
+const thChart = new Chart($("thChart"), {
+  type: "line",
+  data: { datasets: [
+    { label: "温度 (℃)", data: [], borderColor: "#ea580c", yAxisID: "yT" },
+    { label: "湿度 (%)", data: [], borderColor: "#0891b2", yAxisID: "yH" },
+  ] },
+  options: baseOptions({
+    yT: { position: "left", ticks: { color: css("--muted") }, grid: { color: css("--line") } },
+    yH: { position: "right", ticks: { color: css("--muted") }, grid: { drawOnChartArea: false }, min: 0, max: 100 },
+  }),
+});
+
+// Supabaseは1回の取得が最大1000行なので分割して取得
+async function fetchRange() {
+  const since = new Date(Date.now() - hours * 3600 * 1000).toISOString();
+  const page = 1000;
+  let rows = [], from = 0;
+  while (true) {
+    const { data, error } = await sb.from("readings")
+      .select("created_at,co2,temperature,humidity")
+      .eq("device_id", DEVICE_ID).gte("created_at", since)
+      .order("created_at", { ascending: true })
+      .range(from, from + page - 1);
+    if (error) throw error;
+    rows = rows.concat(data);
+    if (data.length < page) break;
+    from += page;
+  }
+  return rows;
+}
+
+// 7日表示は点が多くなるので間引く
+function thin(rows, max = 1500) {
+  if (rows.length <= max) return rows;
+  const step = Math.ceil(rows.length / max);
+  return rows.filter((_, i) => i % step === 0 || i === rows.length - 1);
+}
+
+
+// ===== 通知設定 =====
+const NUM_FIELDS = ["co2_max", "cooldown_min", "hum_min", "hum_max", "temp_min", "temp_max", "offline_min", "report_hour", "report_hours"];
+const REQUIRED = ["cooldown_min", "report_hour", "report_hours"];
+const BOOL_FIELDS = ["notify_enabled", "notify_recovery", "report_enabled"];
+let settings = null;
+
+async function loadSettings() {
+  const { data, error } = await sb.from("settings").select("*").eq("id", 1).maybeSingle();
+  if (error || !data) return;
+  settings = data;
+  NUM_FIELDS.forEach((k) => { $(k).value = data[k] ?? ""; });
+  BOOL_FIELDS.forEach((k) => { $(k).checked = !!data[k]; });
+}
+
+$("saveBtn").addEventListener("click", async () => {
+  const msg = $("saveMsg");
+  const patch = { updated_at: new Date().toISOString() };
+  for (const k of NUM_FIELDS) {
+    const v = $(k).value.trim();
+    if (REQUIRED.includes(k) && v === "") { msg.style.color = "var(--bad)"; msg.textContent = "「" + document.querySelector(`label[for=${k}]`).textContent + "」を入力してください"; return; }
+    patch[k] = v === "" ? null : Number(v);
+    if (patch[k] !== null && !$(k).checkValidity()) { msg.style.color = "var(--bad)"; msg.textContent = "範囲外の値があります"; return; }
+  }
+  if (patch.hum_min !== null && patch.hum_max !== null && patch.hum_min >= patch.hum_max) {
+    msg.style.color = "var(--bad)"; msg.textContent = "湿度の下限は上限より小さくしてください"; return;
+  }
+  if (patch.temp_min !== null && patch.temp_max !== null && patch.temp_min >= patch.temp_max) {
+    msg.style.color = "var(--bad)"; msg.textContent = "室温の下限は上限より小さくしてください"; return;
+  }
+  BOOL_FIELDS.forEach((k) => { patch[k] = $(k).checked; });
+  const { error } = await sb.from("settings").update(patch).eq("id", 1);
+  if (error) { msg.style.color = "var(--bad)"; msg.textContent = "保存できませんでした: " + error.message; return; }
+  settings = { ...settings, ...patch };
+  msg.style.color = "var(--good)"; msg.textContent = "保存しました";
+  refresh();
+});
+
+function setStatus(id, text, color) { $(id).textContent = text; $(id).style.color = color; }
+
+async function refresh() {
+  try {
+    const rows = thin(await fetchRange());
+    $("error").textContent = "";
+    if (!rows.length) { $("updated").textContent = "データがまだありません"; return; }
+
+    const last = rows[rows.length - 1];
+    $("co2").textContent = last.co2;
+    $("temp").textContent = last.temperature.toFixed(1);
+    $("hum").textContent = last.humidity.toFixed(0);
+    const lv = co2Level(last.co2);
+    if (settings?.co2_max != null && last.co2 > settings.co2_max) setStatus("co2status", "基準超え・換気を", "var(--bad)");
+    else setStatus("co2status", lv.text, lv.color);
+
+    const hMin = settings?.hum_min, hMax = settings?.hum_max;
+    if (hMin != null && last.humidity < hMin) setStatus("humstatus", "乾燥", "var(--warn)");
+    else if (hMax != null && last.humidity > hMax) setStatus("humstatus", "多湿", "var(--warn)");
+    else setStatus("humstatus", "快適", "var(--good)");
+
+    const tMin = settings?.temp_min, tMax = settings?.temp_max;
+    if (tMin != null && last.temperature < tMin) setStatus("tempstatus", "低め", "var(--warn)");
+    else if (tMax != null && last.temperature > tMax) setStatus("tempstatus", "高め", "var(--warn)");
+    else setStatus("tempstatus", "", "");
+
+    const t = new Date(last.created_at);
+    const ageMin = Math.round((Date.now() - t) / 60000);
+    $("updated").textContent = `最終更新 ${t.toLocaleString("ja-JP")}` + (ageMin > 5 ? `（${ageMin}分前・デバイス停止中？）` : "");
+
+    const pts = (k) => rows.map((r) => ({ x: new Date(r.created_at).getTime(), y: r[k] }));
+    co2Chart.data.datasets[0].data = pts("co2");
+    thChart.data.datasets[0].data = pts("temperature");
+    thChart.data.datasets[1].data = pts("humidity");
+    co2Chart.update(); thChart.update();
+  } catch (e) {
+    $("error").textContent = "取得エラー: " + (e.message || e);
+  }
+}
+
+$("ranges").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  hours = Number(b.dataset.h);
+  document.querySelectorAll("#ranges button").forEach((x) => x.classList.toggle("active", x === b));
+  refresh();
+});
+
+loadSettings().then(refresh);
+setInterval(refresh, 60 * 1000);
+</script>
+</body>
+</html>
