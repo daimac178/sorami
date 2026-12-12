@@ -13,6 +13,7 @@ SCD41 ──I2C── Pico 2 WH ──Wi-Fi──> Supabase ──> Webページ
 | `pico/` | Picoに書き込むプログラム（`main.py`, `scd4x.py`, `config.example.py`） |
 | `docs/` | 表示用Webページ（`index.html`）。GitHub Pagesでここを公開 |
 | `supabase/` | テーブル作成用SQL（`schema.sql`）、通知用SQL（`notify.sql`、`cron.sql`） |
+| `case/` | 3Dプリント用ケース（`sorami_case.scad`、`sorami_box.stl`、`sorami_lid.stl`） |
 | `tools/` | 動作確認用（`wifi_scan.py`：Picoから見えるWi-Fiの一覧） |
 
 ## 部品
@@ -64,6 +65,24 @@ SCD41 ──I2C── Pico 2 WH ──Wi-Fi──> Supabase ──> Webページ
    - **朝のまとめ**：指定時刻（初期値7時）に、過去◯時間（初期値9時間）のCO2・室温・湿度をまとめて通知
 
 トピック名を知っている人は通知を受け取れてしまうので、人に教えないでください。
+
+## Webページの表示内容
+
+- 現在のCO2・温度・湿度と、3時間／24時間／7日のグラフ
+- 空気の指標：絶対湿度、不快指数、熱中症の目安（室内WBGTの推定）、露点と窓の結露しやすさ
+- 外の天気（Open-Meteo、キー不要）と「いま窓を開けると」の目安
+  - 場所は `docs/index.html` の `LAT` / `LON`（市区町村レベルで設定）
+- 換気の記録：CO2が数分で100ppm以上下がったときを自動で検出し、グラフに▲で表示
+
+## ケース（3Dプリント）
+
+- 外形 98.8 × 44.8 × 40 mm（横並び2室：左にPico、右にセンサー）
+- `case/sorami_box.stl`（本体）と `case/sorami_lid.stl`（フタ）を印刷
+- 本体は開口部を上、フタは天面（文字側）を下にして置けばサポート不要
+- 推奨：PETG、積層0.2mm、壁3周、インフィル20%
+- Picoは**裏返し（ピン上向き）**にしてM2×5mmのタッピングねじ4本で固定、USBは左側面の穴から
+- SCD41基板は右室の四隅の受けに載せ、両面テープで固定（基板の寸法が違う場合は `sorami_case.scad` の `sensor_w` / `sensor_d` を変更して書き出し直す）
+- フタがきつい／ゆるい場合は `lip_gap` を調整
 
 ## 注意
 
