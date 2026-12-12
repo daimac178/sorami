@@ -41,6 +41,15 @@
           color:var(--bg); font-size:15px; font-weight:600; cursor:pointer; }
   .hint { font-size:12px; color:var(--muted); margin-top:8px; }
   #saveMsg { font-size:13px; margin-top:8px; min-height:1em; }
+  .sec-title { font-size:15px; font-weight:600; margin:18px 0 8px; }
+  .idx { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; }
+  .idx .card .value { font-size:22px; }
+  .sub { font-size:12px; color:var(--muted); margin-top:4px; line-height:1.5; }
+  .wide { grid-column:1 / -1; }
+  .vent { list-style:none; margin:0; padding:0; font-size:14px; }
+  .vent li { padding:8px 0; border-top:1px solid var(--line); display:flex; justify-content:space-between; gap:8px; }
+  .vent li:first-child { border-top:0; }
+  .vent .drop { font-weight:600; color:var(--good); white-space:nowrap; }
   @media (max-width:520px) { .value { font-size:24px; } .cards { gap:8px; } .card { padding:10px; } }
 </style>
 </head>
@@ -63,6 +72,29 @@
       <div class="status" id="humstatus"></div></div>
   </section>
 
+  <div class="sec-title">空気の指標</div>
+  <section class="idx">
+    <div class="card"><div class="label">絶対湿度</div>
+      <div class="value"><span id="ah">--</span><span class="unit">g/m³</span></div>
+      <div class="status" id="ahstatus"></div>
+      <div class="sub">7g/m³未満はウイルスが広がりやすい目安</div></div>
+    <div class="card"><div class="label">不快指数</div>
+      <div class="value"><span id="di">--</span></div>
+      <div class="status" id="distatus"></div></div>
+    <div class="card"><div class="label">熱中症の目安（室内WBGT）</div>
+      <div class="value"><span id="wbgt">--</span><span class="unit">℃</span></div>
+      <div class="status" id="wbgtstatus"></div>
+      <div class="sub">温度と湿度からの推定値</div></div>
+    <div class="card"><div class="label">結露（露点）</div>
+      <div class="value"><span id="dew">--</span><span class="unit">℃</span></div>
+      <div class="status" id="dewstatus"></div>
+      <div class="sub" id="dewsub">表面がこの温度以下になると結露</div></div>
+    <div class="card wide"><div class="label">外の天気と「いま窓を開けると」</div>
+      <div class="sub" id="outside" style="font-size:14px;color:var(--text)">取得中…</div>
+      <div class="sub" id="advice" style="font-size:14px;color:var(--text);margin-top:6px"></div></div>
+  </section>
+
+
   <div class="ranges" id="ranges">
     <button data-h="3">3時間</button>
     <button data-h="24" class="active">24時間</button>
@@ -71,6 +103,10 @@
   <div class="error" id="error"></div>
   <div class="chart"><canvas id="co2Chart"></canvas></div>
   <div class="chart"><canvas id="thChart"></canvas></div>
+
+  <div class="sec-title">換気の記録 <span class="updated" id="ventrange"></span></div>
+  <div class="card"><ul class="vent" id="ventlist"><li>データを確認中…</li></ul>
+    <div class="sub">CO2が数分で100ppm以上下がったときを「換気」として記録しています</div></div>
 
   <details class="settings" id="settingsBox">
     <summary>通知の設定</summary>
@@ -103,6 +139,8 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 const SUPABASE_URL = "https://sgcnesjtffxmqgsrwxux.supabase.co";
 const SUPABASE_KEY = "sb_publishable_HWO59NXq77UBRegr-EY48Q_HPsL1YEe";
 const DEVICE_ID = "pico-1";
+// 外の天気を取る場所（市区町村レベルで十分。公開ページなので細かい住所にしない）
+const LAT = 34.93, LON = 135.70;   // 京都府長岡京市付近
 // ▲
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -139,7 +177,8 @@ function baseOptions(yAxes) {
 
 const co2Chart = new Chart($("co2Chart"), {
   type: "line",
-  data: { datasets: [{ label: "CO2 (ppm)", data: [], borderColor: "#7c3aed" }] },
+  data: { datasets: [{ label: "CO2 (ppm)", data: [], borderColor: "#7c3aed" },
+    { label: "換気", data: [], showLine: false, pointRadius: 6, pointStyle: "triangle", borderColor: "#16a34a", backgroundColor: "#16a34a" }] },
   options: baseOptions({ y: { ticks: { color: css("--muted") }, grid: { color: css("--line") }, suggestedMin: 400 } }),
 });
 
@@ -221,9 +260,129 @@ $("saveBtn").addEventListener("click", async () => {
 
 function setStatus(id, text, color) { $(id).textContent = text; $(id).style.color = color; }
 
+// ===== 指標の計算 =====
+const svp = (t) => 6.112 * Math.exp(17.67 * t / (t + 243.5));                 // 飽和水蒸気圧 hPa
+const absHum = (t, rh) => svp(t) * rh * 2.1674 / (273.15 + t);                 // 絶対湿度 g/m³
+const dewPoint = (t, rh) => { const g = Math.log(rh / 100) + 17.67 * t / (t + 243.5); return 243.5 * g / (17.67 - g); };
+const discomfort = (t, rh) => 0.81 * t + 0.01 * rh * (0.99 * t - 14.3) + 46.3;
+const wetBulb = (t, rh) => t * Math.atan(0.151977 * Math.sqrt(rh + 8.313659)) + Math.atan(t + rh)
+  - Math.atan(rh - 1.676331) + 0.00391838 * Math.pow(rh, 1.5) * Math.atan(0.023101 * rh) - 4.686035;
+const wbgtIndoor = (t, rh) => 0.7 * wetBulb(t, rh) + 0.3 * t;                  // 日射なし室内の簡易推定
+
+const C = { good: "var(--good)", warn: "var(--warn)", bad: "var(--bad)", muted: "var(--muted)" };
+let outside = null;   // {t, rh, code, at}
+
+function updateIndices(t, rh) {
+  const ah = absHum(t, rh);
+  $("ah").textContent = ah.toFixed(1);
+  if (ah < 7) setStatus("ahstatus", "乾燥・ウイルス注意", C.warn);
+  else if (ah > 17) setStatus("ahstatus", "蒸し暑い", C.warn);
+  else setStatus("ahstatus", "適正", C.good);
+
+  const di = discomfort(t, rh);
+  $("di").textContent = di.toFixed(0);
+  const diLv = di < 55 ? ["寒い", C.warn] : di < 60 ? ["肌寒い", C.muted] : di < 65 ? ["何も感じない", C.good]
+    : di < 70 ? ["快い", C.good] : di < 75 ? ["暑くない", C.good] : di < 80 ? ["やや暑い", C.warn]
+    : di < 85 ? ["暑くて汗が出る", C.bad] : ["暑くてたまらない", C.bad];
+  setStatus("distatus", diLv[0], diLv[1]);
+
+  const w = wbgtIndoor(t, rh);
+  $("wbgt").textContent = w.toFixed(1);
+  const wLv = w < 21 ? ["ほぼ安全", C.good] : w < 25 ? ["注意", C.muted] : w < 28 ? ["警戒", C.warn]
+    : w < 31 ? ["厳重警戒", C.bad] : ["危険", C.bad];
+  setStatus("wbgtstatus", wLv[0], wLv[1]);
+
+  const td = dewPoint(t, rh);
+  $("dew").textContent = td.toFixed(1);
+  if (outside) {
+    // 窓の室内側の表面温度の目安（単板ガラス≒外気寄り、複層ガラス≒室温寄り）
+    const single = t - 0.72 * (t - outside.t);
+    const dbl = t - 0.36 * (t - outside.t);
+    const s1 = single <= td, s2 = dbl <= td;
+    setStatus("dewstatus", s2 ? "窓が結露しやすい" : s1 ? "単板ガラスは結露しやすい" : "結露しにくい", s2 ? C.bad : s1 ? C.warn : C.good);
+    $("dewsub").textContent = `窓の表面温度の目安：単板 ${single.toFixed(0)}℃／複層 ${dbl.toFixed(0)}℃（外 ${outside.t.toFixed(0)}℃）`;
+  } else {
+    setStatus("dewstatus", t - td < 5 ? "結露しやすい" : "", t - td < 5 ? C.warn : C.good);
+  }
+  updateAdvice(t, rh, ah);
+}
+
+// ===== 外の天気（Open-Meteo：無料・キー不要） =====
+const WX = { 0: "快晴", 1: "晴れ", 2: "晴れ時々くもり", 3: "くもり", 45: "霧", 48: "霧", 51: "霧雨", 53: "霧雨", 55: "霧雨",
+  61: "小雨", 63: "雨", 65: "大雨", 71: "小雪", 73: "雪", 75: "大雪", 80: "にわか雨", 81: "にわか雨", 82: "激しいにわか雨",
+  85: "にわか雪", 86: "にわか雪", 95: "雷雨", 96: "雷雨", 99: "雷雨" };
+
+async function fetchOutside() {
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${LAT}&longitude=${LON}` +
+      `&current=temperature_2m,relative_humidity_2m,weather_code&timezone=Asia%2FTokyo`;
+    const j = await (await fetch(url)).json();
+    outside = { t: j.current.temperature_2m, rh: j.current.relative_humidity_2m, code: j.current.weather_code };
+  } catch (e) {
+    $("outside").textContent = "外の天気を取得できませんでした";
+  }
+}
+
+let lastInside = null;
+function updateAdvice(t, rh, ah) {
+  lastInside = { t, rh, ah };
+  if (!outside) return;
+  const oah = absHum(outside.t, outside.rh);
+  const rain = outside.code >= 51;
+  $("outside").textContent =
+    `外：${WX[outside.code] ?? "—"}　${outside.t.toFixed(1)}℃　湿度 ${outside.rh}%（絶対湿度 ${oah.toFixed(1)} g/m³）`;
+
+  const dT = outside.t - t, dA = oah - ah;
+  const tTxt = dT < -1 ? "部屋は冷える" : dT > 1 ? "部屋は暖まる" : "室温はほぼ変わらない";
+  const hTxt = dA < -0.5 ? "空気は乾く（湿度が下がる）" : dA > 0.5 ? "空気は湿る（湿度が上がる）" : "湿度はほぼ変わらない";
+  let tip = "";
+  const co2 = Number($("co2").textContent);
+  const co2Max = settings?.co2_max ?? 1000;
+  if (rain) tip = "雨なので、開けるなら短時間か小さく。";
+  else if (dA < -0.5 && ah < 7) tip = "すでに乾燥気味なので、換気は5分ほどの短時間がおすすめ。";
+  else if (dA > 0.5 && ah > 15) tip = "外の方が湿っているので、除湿したいときは開けない方が良いです。";
+  else if (co2 >= co2Max) tip = "CO2が基準を超えているので、換気をおすすめします。";
+  $("advice").textContent = `いま窓を開けると：${tTxt}、${hTxt}。${tip}`;
+}
+
+// ===== 換気の検出 =====
+function detectVentilation(rows) {
+  const pts = rows.map((r) => ({ t: new Date(r.created_at).getTime(), c: r.co2 }));
+  const ev = [], n = pts.length, GAP = 5 * 60000;
+  let i = 1;
+  while (i < n) {
+    const j = Math.min(i + 2, n - 1);
+    const startDrop = pts[i - 1].c - pts[j].c >= 40 && pts[j].t - pts[i - 1].t <= 6 * 60000;
+    if (!startDrop) { i++; continue; }
+    const s = i - 1;
+    let m = s, k = s + 1, stall = 0;
+    while (k < n && pts[k].t - pts[k - 1].t <= GAP) {
+      if (pts[k].c < pts[m].c - 3) { m = k; stall = 0; } else if (++stall >= 3) break;
+      k++;
+    }
+    const drop = pts[s].c - pts[m].c;
+    if (drop >= 100) ev.push({ t0: pts[s].t, t1: pts[m].t, from: pts[s].c, to: pts[m].c });
+    i = Math.max(m + 1, i + 1);
+  }
+  return ev;
+}
+
+function renderVentilation(ev) {
+  $("ventrange").textContent = `（表示中の${hours >= 168 ? "7日" : hours + "時間"}）`;
+  co2Chart.data.datasets[1].data = ev.map((e) => ({ x: e.t0, y: e.from }));
+  const list = $("ventlist");
+  if (!ev.length) { list.innerHTML = "<li>この期間に換気の記録はありません</li>"; return; }
+  const f = (ms) => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()} ${d.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}`; };
+  list.innerHTML = ev.slice(-5).reverse().map((e) => {
+    const min = Math.max(1, Math.round((e.t1 - e.t0) / 60000));
+    return `<li><span>${f(e.t0)}〜　${e.from} → ${e.to} ppm</span><span class="drop">${min}分で −${e.from - e.to}</span></li>`;
+  }).join("");
+}
+
 async function refresh() {
   try {
-    const rows = thin(await fetchRange());
+    const all = await fetchRange();
+    const rows = thin(all);
     $("error").textContent = "";
     if (!rows.length) { $("updated").textContent = "データがまだありません"; return; }
 
@@ -232,7 +391,7 @@ async function refresh() {
     $("temp").textContent = last.temperature.toFixed(1);
     $("hum").textContent = last.humidity.toFixed(0);
     const lv = co2Level(last.co2);
-    if (settings?.co2_max != null && last.co2 > settings.co2_max) setStatus("co2status", "基準超え・換気を", "var(--bad)");
+    if (settings?.co2_max != null && last.co2 > settings.co2_max) setStatus("co2status", "基準超え", "var(--bad)");
     else setStatus("co2status", lv.text, lv.color);
 
     const hMin = settings?.hum_min, hMax = settings?.hum_max;
@@ -253,6 +412,8 @@ async function refresh() {
     co2Chart.data.datasets[0].data = pts("co2");
     thChart.data.datasets[0].data = pts("temperature");
     thChart.data.datasets[1].data = pts("humidity");
+    renderVentilation(detectVentilation(all));
+    updateIndices(last.temperature, last.humidity);
     co2Chart.update(); thChart.update();
   } catch (e) {
     $("error").textContent = "取得エラー: " + (e.message || e);
@@ -267,8 +428,9 @@ $("ranges").addEventListener("click", (e) => {
   refresh();
 });
 
-loadSettings().then(refresh);
+Promise.all([loadSettings(), fetchOutside()]).then(refresh);
 setInterval(refresh, 60 * 1000);
+setInterval(async () => { await fetchOutside(); if (lastInside) updateIndices(lastInside.t, lastInside.rh); }, 10 * 60 * 1000);
 </script>
 </body>
 </html>
