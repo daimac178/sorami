@@ -1,0 +1,8 @@
+# Wi-Fiのパスワードなどを含むため、GitHubに上げない
+pico/config.py
+config.py
+
+.DS_Store
+.vscode/
+__pycache__/
+*.pyc
